@@ -3,7 +3,7 @@ set -eu
 
 usage() {
   echo "usage: sh connect.sh <platform url> <organization> <service>" >&2
-  echo "services: secrets, run, dns" >&2
+  echo "services: secrets, run, dns, sql" >&2
   echo "env: PROJECT_ID (default: the project gcloud points at)" >&2
   echo "     for run, REGION of the image repository (default: us-central1)" >&2
   echo "     and GITHUB_OWNER, whose GitHub Actions may push images to it" >&2
@@ -28,7 +28,7 @@ ZONES="${ZONES:-}"
 
 case "$ISSUER" in https://?*) ;; *) fail "the platform url must start with https://" ;; esac
 printf '%s' "$ORGANIZATION" | grep -Eq '^[a-z0-9][a-z0-9-]{0,62}$' || fail "not an organization slug: $ORGANIZATION"
-case "$SERVICE" in secrets | run | dns) ;; *) usage ;; esac
+case "$SERVICE" in secrets | run | dns | sql) ;; *) usage ;; esac
 printf '%s' "${GITHUB_OWNER:-none}" | grep -Eq '^[A-Za-z0-9-]+$' || fail "not a GitHub owner: $GITHUB_OWNER"
 printf '%s' "${ZONES:-none}" | grep -Eq '^[a-z0-9-]+(,[a-z0-9-]+){0,7}$' || fail "not up to 8 zone names: $ZONES"
 [ -n "$PROJECT_ID" ] || fail "no project: run gcloud config set project <project id>, then this command again"
@@ -213,6 +213,16 @@ dns() {
   grant dns.records \
     dns.resourceRecordSets.create,dns.resourceRecordSets.delete,dns.resourceRecordSets.get,dns.resourceRecordSets.update \
     "title=$STEM,expression=$written${held:+ && ($held)}"
+}
+
+sql() {
+  apis sqladmin.googleapis.com
+  federation
+  account sql
+  trust "org:$ORGANIZATION:platform:databases"
+  grant sql.instances \
+    cloudsql.backupRuns.create,cloudsql.instances.create,cloudsql.instances.delete,cloudsql.instances.get,cloudsql.instances.update \
+    "title=$STEM,expression=resource.name.startsWith('projects/$PROJECT_ID/instances/$STEM-')"
 }
 
 "$SERVICE" >&2

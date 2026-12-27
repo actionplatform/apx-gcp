@@ -196,6 +196,39 @@ class ConnectScriptTest(unittest.TestCase):
             )
         )
 
+    def test_the_sql_account_reaches_only_instances_of_its_own_name(self):
+        state = self.connected("sql")
+        account = f"{OWNER.account('sql')}@{PROJECT}.iam.gserviceaccount.com"
+        role = f"ap.{STEM}.sql.instances"
+        condition = (
+            f"title={OWNER.stem},expression=resource.name.startsWith("
+            f"'projects/{PROJECT}/instances/{OWNER.stem}-')"
+        )
+
+        self.assertEqual(
+            state["bindings"],
+            [
+                [
+                    account,
+                    "roles/iam.workloadIdentityUser",
+                    f"principal://iam.googleapis.com/{POOL}/subject/org:acme:platform:databases",
+                    "",
+                ],
+                [
+                    PROJECT,
+                    f"projects/{PROJECT}/roles/{role}",
+                    f"serviceAccount:{account}",
+                    condition,
+                ],
+            ],
+        )
+        self.assertEqual(
+            state["roles"][role]["permissions"],
+            "cloudsql.backupRuns.create,cloudsql.instances.create,"
+            "cloudsql.instances.delete,cloudsql.instances.get,"
+            "cloudsql.instances.update",
+        )
+
     def test_a_wider_grant_that_cannot_be_taken_back_stops_the_command(self):
         self.given(refused=["projects remove-iam-policy-binding"])
         done = self.paste("dns")
@@ -217,6 +250,7 @@ class ConnectScriptTest(unittest.TestCase):
     def test_the_services_of_an_organization_share_no_account_and_no_role(self):
         self.connected("secrets")
         self.connected("dns")
+        self.connected("sql")
         state = self.connected("run")
         members: dict[str, set[str]] = {}
 
@@ -225,11 +259,11 @@ class ConnectScriptTest(unittest.TestCase):
                 members.setdefault(role, set()).add(member)
 
         self.assertEqual(len(state["providers"]), 1)
-        self.assertEqual(len(state["accounts"]), 4)
+        self.assertEqual(len(state["accounts"]), 5)
         self.assertTrue(all(len(found) == 1 for found in members.values()))
 
     def test_it_runs_again_without_changing_anything(self):
-        for service in ("secrets", "run", "dns"):
+        for service in ("secrets", "run", "dns", "sql"):
             with self.subTest(service):
                 self.given()
                 first = self.connected(service, GITHUB_OWNER="acme")
