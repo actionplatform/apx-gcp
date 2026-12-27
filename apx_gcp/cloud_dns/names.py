@@ -29,6 +29,9 @@ def record_name(zone: str, name: str) -> str:
     if found == root or found.endswith(f".{root}"):
         return found
 
+    if name.strip().endswith("."):
+        raise DomainProviderError(f"{name.strip()} is not in the zone {zone}")
+
     return f"{found}{root}"
 
 

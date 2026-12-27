@@ -21,7 +21,7 @@ from apx_gcp.cloud_dns.names import (
     relative,
 )
 from apx_gcp.cloud_dns.zones import Zones
-from apx_gcp.shared.account.api import GoogleError, Request, request
+from apx_gcp.shared.account.api import GoogleError, Record, Request, request
 from apx_gcp.shared.account.connect import project_option
 from apx_gcp.shared.account.federation import Identity, ServiceAccount
 from apx_gcp.shared.account.project import Project, ProjectUnknown
@@ -93,7 +93,7 @@ class CloudDnsProvider(DomainProvider):
         type = record_type(type)
         full = record_name(zone, name)
         held = self.held.named(zone)
-        found = self.held.record(held, full, type)
+        found = self._writable(held, full, type)
         record = {
             "name": full,
             "type": type,
@@ -103,10 +103,6 @@ class CloudDnsProvider(DomainProvider):
 
         if found is None:
             self.held.create(held, record)
-        elif found.get("routingPolicy"):
-            raise DomainProviderError(
-                f"{full} {type} answers by a routing policy: change it in Google Cloud"
-            )
         else:
             self.held.replace(held, record)
 
@@ -114,7 +110,11 @@ class CloudDnsProvider(DomainProvider):
 
     def delete_record(self, zone: str, name: str, type: str) -> None:
         type = record_type(type)
-        self.held.delete(self.held.named(zone), record_name(zone, name), type)
+        full = record_name(zone, name)
+        held = self.held.named(zone)
+
+        if self._writable(held, full, type) is not None:
+            self.held.delete(held, full, type)
 
     def availability(self, name: str, tlds: list[str]) -> list[Offer]:
         raise DomainProviderError(UNSOLD)
@@ -124,6 +124,17 @@ class CloudDnsProvider(DomainProvider):
 
     def purchase(self, domain: str, confirm: bool = False) -> PurchaseResult:
         raise DomainProviderError(UNSOLD)
+
+    def _writable(self, held: str, full: str, type: str) -> Record | None:
+        """The set there now, None without one; a set only Google Cloud can edit is refused."""
+        found = self.held.record(held, full, type)
+
+        if found and found.get("routingPolicy"):
+            raise DomainProviderError(
+                f"{full} {type} answers by a routing policy: change it in Google Cloud"
+            )
+
+        return found
 
     def _assume(self) -> str:
         return self.account.email if self.account.token else ""

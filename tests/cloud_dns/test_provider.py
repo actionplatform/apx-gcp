@@ -78,6 +78,10 @@ class RecordTest(Case):
             [("@", 'v="1"'), ("*", "edge.example.net")],
         )
 
+    def test_a_name_of_another_zone_is_refused(self):
+        with self.assertRaisesRegex(DomainProviderError, "not in the zone"):
+            self.provider().set_record("acme.com", "x.other.com.", "A", "192.0.2.1")
+
     def test_a_text_reads_back_as_it_was_written(self):
         for text in ("", "a b", 'q"\\x', "é" * 200, "k" * 600, "\\123"):
             with self.subTest(text[:5]):
@@ -111,8 +115,14 @@ class RecordTest(Case):
 
         self.assertEqual(self.provider().records("acme.com"), [])
 
-        with self.assertRaisesRegex(DomainProviderError, "routing policy"):
-            self.provider().set_record("acme.com", "www", "A", "192.0.2.1")
+        for act in (
+            lambda: self.provider().set_record("acme.com", "www", "A", "192.0.2.1"),
+            lambda: self.provider().delete_record("acme.com", "www", "A"),
+        ):
+            with self.assertRaisesRegex(DomainProviderError, "routing policy"):
+                act()
+
+        self.assertEqual(len(self.dns.records), 1)
 
         for act in (
             lambda: self.provider().set_record("acme.com", "@", "NS", "ns.example."),

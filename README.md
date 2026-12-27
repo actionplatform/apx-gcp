@@ -85,10 +85,10 @@ It needs an `action-platform` that hands domain providers an identity token ([ac
 
 | Role | Permissions | Limit |
 |------|-------------|-------|
-| `dns.zones` | `dns.managedZones.list`, `get`; `dns.resourceRecordSets.list`; `dns.changes.create`, `get` | the project: it reads every zone, and changes nothing without the role below |
+| `dns.zones` | `dns.managedZones.list`; `dns.resourceRecordSets.list`; `dns.changes.create` | the project: it reads every zone, and changes nothing without the role below |
 | `dns.records` | `dns.resourceRecordSets.create`, `get`, `update`, `delete` | `A`, `AAAA`, `CNAME` and `TXT` records of the zones in `ZONES` |
 
-Put `ZONES=<zone name>,<zone name>` in front of the command's `sh` to name the zones the organization may write to, up to 8, by their Cloud DNS names. Without it the organization writes to every zone of the project. Running the command again with another list replaces the one before.
+Put `ZONES=<zone name>,<zone name>` in front of the command's `sh` to name the zones the organization may write to, up to 8, by their Cloud DNS names. Without it the organization writes to every zone of the project. Running the command again replaces the list, so repeat `ZONES` every time.
 
 ## Secrets on gcp-secret-manager
 

@@ -177,6 +177,16 @@ class ConnectScriptTest(unittest.TestCase):
                 [PROJECT, f"{roles}.records", f"serviceAccount:{account}"],
             ],
         )
+        self.assertEqual(
+            {k: v["permissions"] for k, v in self.state()["roles"].items()},
+            {
+                f"ap.{STEM}.dns.zones": "dns.changes.create,dns.managedZones.list,"
+                "dns.resourceRecordSets.list",
+                f"ap.{STEM}.dns.records": "dns.resourceRecordSets.create,"
+                "dns.resourceRecordSets.delete,dns.resourceRecordSets.get,"
+                "dns.resourceRecordSets.update",
+            },
+        )
         self.assertNotIn("managedZones", everywhere[-1][3])
         self.assertTrue(everywhere[-1][3].endswith("endsWith('/TXT'))"))
         self.assertTrue(

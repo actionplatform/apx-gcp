@@ -138,7 +138,7 @@ revoke() {
     --role "projects/$PROJECT_ID/roles/ap.$PLATFORM.$OWNER.$1" --all --quiet 2>&1)" && return 0
 
   case "$said" in
-    *"not found"*) ;;
+    *"role not found"*) ;;
     *) fail "$said" ;;
   esac
 }
@@ -198,6 +198,8 @@ dns() {
   written="resource.type == 'dns.googleapis.com/ResourceRecordSet' && (resource.name.endsWith('/A') || resource.name.endsWith('/AAAA') || resource.name.endsWith('/CNAME') || resource.name.endsWith('/TXT'))"
   held=""
 
+  [ -n "$ZONES" ] || echo "ZONES is empty: $ORGANIZATION may write to every zone of $PROJECT_ID"
+
   for zone in $(printf '%s' "$ZONES" | tr ',' ' '); do
     id="$(gcloud dns managed-zones describe "$zone" --project "$PROJECT_ID" --format='value(id)')"
     held="$held${held:+ || }resource.name.extract('/managedZones/{zone}/') == '$id'"
@@ -206,7 +208,7 @@ dns() {
   federation
   account dns
   trust "org:$ORGANIZATION:platform:domains"
-  grant dns.zones dns.changes.create,dns.changes.get,dns.managedZones.get,dns.managedZones.list,dns.resourceRecordSets.list None
+  grant dns.zones dns.changes.create,dns.managedZones.list,dns.resourceRecordSets.list None
   revoke dns.records
   grant dns.records \
     dns.resourceRecordSets.create,dns.resourceRecordSets.delete,dns.resourceRecordSets.get,dns.resourceRecordSets.update \
