@@ -58,9 +58,7 @@ class ServiceAccount:
 
     @property
     def email(self) -> str:
-        name = self.owner.account(self.service)
-
-        return f"{name}@{self.project.id}.iam.gserviceaccount.com"
+        return self.project.email(self.owner.account(self.service))
 
     @property
     def provider(self) -> str:

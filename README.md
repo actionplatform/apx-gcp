@@ -4,6 +4,7 @@ Google Cloud for [Action Platform](https://github.com/actionplatform/action-plat
 
 | Plugin | Provides | Entry point |
 |--------|----------|-------------|
+| `gcp-cloud-run` | the `gcp/cloud-run` deploy target (one Cloud Run service per scope) and its overlay | `apx_gcp.cloud_run:CloudRunPlugin` |
 | `gcp-secret-manager` | the `gcp-secret-manager` secrets backend (Secret Manager, one secret per value) | `apx_gcp.secret_manager:SecretManagerBackend` |
 
 ## Install
@@ -39,7 +40,41 @@ Permissions follow platform, organization, service, type. Nothing is shared betw
 2. Google STS checks its signature against the platform's public keys and its organization against the provider, and answers a federated token.
 3. The federated token impersonates the one service account that trusts this subject, for an hour.
 
+Deploys of any app of the organization share one service account, `run`. The provider marks a token whose subject starts with `org:<organization>:project:` as a deploy, and the account trusts only that mark for that organization.
+
+A token someone asked the platform for by hand names that person, and the provider refuses it: only the platform's own calls and deploys reach Google Cloud.
+
+The names come from the organization's slug. After a rename, run each command again and move the resources over: the ones made under the old slug stay in the project, and the new service accounts do not reach them.
+
 To disconnect a service, delete its service account. To disconnect an organization, delete its provider.
+
+## Deploys on gcp/cloud-run
+
+The CI pushes `<image>:<version>` to Artifact Registry on every release. A deploy points the scope's service, `ap-<platform>-<organization>-<app>-<scope>-<hash>`, at that tag, waits for the new revision and asks its health route to answer. When it does not, the requests go back to the revision that served before, and the deploy fails. A rollback or a traffic split moves requests between revisions, without a build.
+
+| Setting of the target | Default | |
+|---|---|---|
+| `region` | the connection's, `us-central1` | where the services run |
+| `image` | `<region>-docker.pkg.dev/<project>/ap-<platform>-<organization>/<repository name>` | the image without its tag |
+| `port` | `8000` | what the container listens on |
+| `health` | `/health` | asked after a deploy; empty skips it |
+| `public` | `true` | anyone may call the service; `false` leaves access to IAM and skips the health request |
+| `env` | | variables of every revision; what the platform hands the app wins |
+
+The connect command takes two variables in front of `sh`: `REGION`, for the image repository, and `GITHUB_OWNER`, whose GitHub Actions may then push images without a key. With the second it prints the two variables the overlay's workflow reads.
+
+| Binding | Grants | Limit |
+|---------|--------|-------|
+| `run.deploy` | `run.services.create`, `get`, `update`, `delete`, `setIamPolicy`; `run.revisions.get`, `list`; `run.operations.get` | the project, see below |
+| Artifact Registry Reader | pull and read tags | the organization's repository |
+| Service Account User | run a service as `ap-<platform>-<organization>-run-app` | that service account, which holds no role |
+| Artifact Registry Writer, for GitHub | push images | the organization's repository |
+
+Google does not evaluate IAM conditions on the name of a Cloud Run service, so `run.deploy` reaches every service of the project. Two organizations that must not touch each other's services need a project each. `setIamPolicy` is what Google asks to make a service public. Whoever may read Cloud Run services in the project reads the variables of their revisions.
+
+The image repository refuses to move a tag that exists, so a published release keeps its image. GitHub Actions push only from a tag, and every repository of `GITHUB_OWNER` is trusted alike: any of them may publish a new tag of any image of the organization. If that owner is renamed or deleted on GitHub, run the command again with the new name, since someone else may register the old one.
+
+Hostnames of the domains service are not bound: a service answers on its `run.app` url.
 
 ## Secrets on gcp-secret-manager
 
@@ -59,6 +94,7 @@ Writing a value adds a version and destroys the ones before it, so a replaced va
 ```
 apx_gcp/
   shared/          account/ (project, federation, API calls, connect command), connect/ (the script), naming/
+  cloud_run/       gcp/cloud-run target, services, traffic, checks, plugin, overlays/
   secret_manager/  gcp-secret-manager backend, store, names, check
 ```
 

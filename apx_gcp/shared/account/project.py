@@ -30,3 +30,7 @@ class Project:
             )
 
         return cls(found["id"], found["number"])
+
+    def email(self, account: str) -> str:
+        """The address of the project's service account named `account`."""
+        return f"{account}@{self.id}.iam.gserviceaccount.com"
