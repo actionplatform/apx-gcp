@@ -5,6 +5,7 @@ Google Cloud for [Action Platform](https://github.com/actionplatform/action-plat
 | Plugin | Provides | Entry point |
 |--------|----------|-------------|
 | `gcp-cloud-run` | the `gcp/cloud-run` deploy target (one Cloud Run service per scope) and its overlay | `apx_gcp.cloud_run:CloudRunPlugin` |
+| `gcp-dns` | the `gcp-dns` domain provider (the project's public Cloud DNS zones) | `apx_gcp.cloud_dns:CloudDnsProvider` |
 | `gcp-secret-manager` | the `gcp-secret-manager` secrets backend (Secret Manager, one secret per value) | `apx_gcp.secret_manager:SecretManagerBackend` |
 
 ## Install
@@ -76,6 +77,19 @@ The image repository refuses to move a tag that exists, so a published release k
 
 Hostnames of the domains service are not bound: a service answers on its `run.app` url.
 
+## Domains on gcp-dns
+
+The platform lists the project's public zones, reads their records, and creates, replaces and deletes `A`, `AAAA`, `CNAME` and `TXT` records. Writing a record replaces every value of that name and type. Zones private to a network are not shown, a record answered by a routing policy is not changed, and no domain is sold: buy it at a registrar and point it at the zone's name servers.
+
+It needs an `action-platform` that hands domain providers an identity token ([action-platform#3106](https://github.com/actionplatform/action-platform/issues/3106)); an older one answers on **Test** that nothing signs a token.
+
+| Role | Permissions | Limit |
+|------|-------------|-------|
+| `dns.zones` | `dns.managedZones.list`, `get`; `dns.resourceRecordSets.list`; `dns.changes.create`, `get` | the project: it reads every zone, and changes nothing without the role below |
+| `dns.records` | `dns.resourceRecordSets.create`, `get`, `update`, `delete` | `A`, `AAAA`, `CNAME` and `TXT` records of the zones in `ZONES` |
+
+Put `ZONES=<zone name>,<zone name>` in front of the command's `sh` to name the zones the organization may write to, up to 8, by their Cloud DNS names. Without it the organization writes to every zone of the project. Running the command again with another list replaces the one before.
+
 ## Secrets on gcp-secret-manager
 
 Each value is a secret named `ap-<platform>-<organization>-<app>-<scope>-<hash>-<NAME>`, replicated automatically, labelled `managed-by`, `ap-app` and `ap-scope`. A value holds up to 64 KiB, and a name letters, digits, `-` and `_`.
@@ -95,6 +109,7 @@ Writing a value adds a version and destroys the ones before it, so a replaced va
 apx_gcp/
   shared/          account/ (project, federation, API calls, connect command), connect/ (the script), naming/
   cloud_run/       gcp/cloud-run target, services, traffic, checks, plugin, overlays/
+  cloud_dns/       gcp-dns provider, zones, names
   secret_manager/  gcp-secret-manager backend, store, names, check
 ```
 

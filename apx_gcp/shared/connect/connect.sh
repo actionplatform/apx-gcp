@@ -3,10 +3,11 @@ set -eu
 
 usage() {
   echo "usage: sh connect.sh <platform url> <organization> <service>" >&2
-  echo "services: secrets, run" >&2
+  echo "services: secrets, run, dns" >&2
   echo "env: PROJECT_ID (default: the project gcloud points at)" >&2
   echo "     for run, REGION of the image repository (default: us-central1)" >&2
   echo "     and GITHUB_OWNER, whose GitHub Actions may push images to it" >&2
+  echo "     for dns, ZONES it may write to, comma separated names (default: all)" >&2
   exit 2
 }
 
@@ -23,11 +24,13 @@ SERVICE="$3"
 PROJECT_ID="${PROJECT_ID:-$(gcloud config get-value project 2>/dev/null)}"
 REGION="${REGION:-us-central1}"
 GITHUB_OWNER="${GITHUB_OWNER:-}"
+ZONES="${ZONES:-}"
 
 case "$ISSUER" in https://?*) ;; *) fail "the platform url must start with https://" ;; esac
 printf '%s' "$ORGANIZATION" | grep -Eq '^[a-z0-9][a-z0-9-]{0,62}$' || fail "not an organization slug: $ORGANIZATION"
-case "$SERVICE" in secrets | run) ;; *) usage ;; esac
+case "$SERVICE" in secrets | run | dns) ;; *) usage ;; esac
 printf '%s' "${GITHUB_OWNER:-none}" | grep -Eq '^[A-Za-z0-9-]+$' || fail "not a GitHub owner: $GITHUB_OWNER"
+printf '%s' "${ZONES:-none}" | grep -Eq '^[a-z0-9-]+(,[a-z0-9-]+){0,7}$' || fail "not up to 8 zone names: $ZONES"
 [ -n "$PROJECT_ID" ] || fail "no project: run gcloud config set project <project id>, then this command again"
 
 digest() {
@@ -130,6 +133,16 @@ grant() {
     --role "projects/$PROJECT_ID/roles/$id" --condition "$condition"
 }
 
+revoke() {
+  said="$(gcloud projects remove-iam-policy-binding "$PROJECT_ID" --member "serviceAccount:$ACCOUNT" \
+    --role "projects/$PROJECT_ID/roles/ap.$PLATFORM.$OWNER.$1" --all --quiet 2>&1)" && return 0
+
+  case "$said" in
+    *"not found"*) ;;
+    *) fail "$said" ;;
+  esac
+}
+
 secrets() {
   apis secretmanager.googleapis.com
   federation
@@ -178,6 +191,26 @@ run() {
     run.operations.get,run.revisions.get,run.revisions.list,run.services.create,run.services.delete,run.services.get,run.services.setIamPolicy,run.services.update \
     None
   images
+}
+
+dns() {
+  apis dns.googleapis.com
+  written="resource.type == 'dns.googleapis.com/ResourceRecordSet' && (resource.name.endsWith('/A') || resource.name.endsWith('/AAAA') || resource.name.endsWith('/CNAME') || resource.name.endsWith('/TXT'))"
+  held=""
+
+  for zone in $(printf '%s' "$ZONES" | tr ',' ' '); do
+    id="$(gcloud dns managed-zones describe "$zone" --project "$PROJECT_ID" --format='value(id)')"
+    held="$held${held:+ || }resource.name.extract('/managedZones/{zone}/') == '$id'"
+  done
+
+  federation
+  account dns
+  trust "org:$ORGANIZATION:platform:domains"
+  grant dns.zones dns.changes.create,dns.changes.get,dns.managedZones.get,dns.managedZones.list,dns.resourceRecordSets.list None
+  revoke dns.records
+  grant dns.records \
+    dns.resourceRecordSets.create,dns.resourceRecordSets.delete,dns.resourceRecordSets.get,dns.resourceRecordSets.update \
+    "title=$STEM,expression=$written${held:+ && ($held)}"
 }
 
 "$SERVICE" >&2

@@ -1,11 +1,11 @@
 [project]
 name = "apx-gcp"
 version = "0.1.0"
-description = "Google Cloud for Action Platform, keyless: the gcp/cloud-run deploy target and the gcp-secret-manager secrets backend."
+description = "Google Cloud for Action Platform, keyless: the gcp/cloud-run deploy target, the gcp-dns domain provider and the gcp-secret-manager secrets backend."
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.11"
-keywords = ["gcp", "google-cloud", "cloud-run", "secret-manager", "action-platform"]
+keywords = ["gcp", "google-cloud", "cloud-dns", "cloud-run", "secret-manager", "action-platform"]
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Intended Audience :: Developers",
@@ -29,6 +29,9 @@ gcp-cloud-run = "apx_gcp.cloud_run:CloudRunPlugin"
 
 [project.entry-points."action_platform.deploy_target"]
 "gcp/cloud-run" = "apx_gcp.cloud_run:CloudRunTarget"
+
+[project.entry-points."action_platform.domain_provider"]
+gcp-dns = "apx_gcp.cloud_dns:CloudDnsProvider"
 
 [project.entry-points."action_platform.secret_backend"]
 gcp-secret-manager = "apx_gcp.secret_manager:SecretManagerBackend"
@@ -66,10 +69,10 @@ root_package = "apx_gcp"
 [[tool.importlinter.contracts]]
 name = "services do not know each other"
 type = "independence"
-modules = ["apx_gcp.cloud_run", "apx_gcp.secret_manager"]
+modules = ["apx_gcp.cloud_dns", "apx_gcp.cloud_run", "apx_gcp.secret_manager"]
 
 [[tool.importlinter.contracts]]
 name = "shared knows no service"
 type = "forbidden"
 source_modules = ["apx_gcp.shared"]
-forbidden_modules = ["apx_gcp.cloud_run", "apx_gcp.secret_manager"]
+forbidden_modules = ["apx_gcp.cloud_dns", "apx_gcp.cloud_run", "apx_gcp.secret_manager"]
