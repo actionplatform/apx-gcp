@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from ipaddress import IPv4Network
 
 from action_platform.abc.plugin import Option
 from action_platform.database_provider import Access, DatabaseProviderError
@@ -18,6 +19,7 @@ NETWORK = re.compile(
 DEFAULT_REGION = "us-central1"
 DEFAULT_TIER = "db-f1-micro"
 DEFAULT_NETWORK = "default"
+ANYWHERE = "0.0.0.0/0"
 
 DATABASE_OPTIONS = (
     Option(
@@ -79,8 +81,10 @@ class DatabaseSettings:
 
         return f"projects/{project}/global/networks/{self.network}"
 
-    def addresses(self, access: Access, project: str) -> dict[str, object]:
-        """The instance's `ipConfiguration`: TLS is required whichever way it is reached."""
+    def addresses(
+        self, access: Access, project: str, sources: Sequence[str] = ()
+    ) -> dict[str, object]:
+        """The instance's `ipConfiguration`: TLS is required whichever way it is reached, and a public one is opened to `sources`, any address without them."""
         if access == "private":
             return {
                 "sslMode": "ENCRYPTED_ONLY",
@@ -91,5 +95,15 @@ class DatabaseSettings:
         return {
             "sslMode": "ENCRYPTED_ONLY",
             "ipv4Enabled": True,
-            "authorizedNetworks": [{"name": "internet", "value": "0.0.0.0/0"}],
+            "authorizedNetworks": [
+                {"value": block} for block in blocks_of(sources) or (ANYWHERE,)
+            ],
         }
+
+
+def blocks_of(sources: Sequence[str]) -> tuple[str, ...]:
+    """The CIDR blocks as Cloud SQL takes them, IPv4 only."""
+    try:
+        return tuple(str(IPv4Network(block.strip())) for block in sources)
+    except ValueError as e:
+        raise DatabaseProviderError(f"Cloud SQL takes IPv4 CIDR blocks: {e}") from e

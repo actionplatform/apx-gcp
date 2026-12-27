@@ -22,8 +22,12 @@ class FakeSql:
         self.deleted: list[dict[str, Any]] = []
         self.refused: dict[str, int] = {}
         self.busy = 0
+        self.operation: dict[str, Any] = {"status": "DONE"}
 
     def __call__(self, method, path, body, query) -> dict[str, Any]:
+        if "/operations/" in path:
+            return self.operation
+
         name = path.removeprefix(ROOT).strip("/") or body["name"]
 
         if method in self.refused:
@@ -42,6 +46,11 @@ class FakeSql:
             return copy.deepcopy(self.instances[name])
 
         if method == "PATCH":
+            if self.busy:
+                self.busy -= 1
+
+                raise error(409, "Another operation is in progress.")
+
             self.instances[name]["settings"].update(body["settings"])
 
             return {"name": "operation"}
@@ -73,7 +82,9 @@ class FakeSql:
         if self.instances[name]["settings"]["deletionProtectionEnabled"]:
             raise error(400, "The instance is protected.")
 
-        del self.instances[name]
+        if "error" not in self.operation:
+            del self.instances[name]
+
         self.deleted.append({"name": name, **query})
 
         return {"name": "operation"}

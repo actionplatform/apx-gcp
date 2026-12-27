@@ -15,6 +15,8 @@ URL = "https://sqladmin.googleapis.com/v1"
 MISSING = 404
 CONFLICT = 409
 BACKUP_DAYS = 30
+WATCHED = 6
+DONE = "DONE"
 ATTEMPTS = 24
 INTERVAL = 5
 log = logging.getLogger(__name__)
@@ -26,7 +28,8 @@ class Instances:
     ) -> None:
         self.account = account
         self.sleep = sleep
-        self.root = f"{URL}/projects/{account.project.id}/instances"
+        self.project = f"{URL}/projects/{account.project.id}"
+        self.root = f"{self.project}/instances"
 
     def find(self, name: str) -> Record | None:
         try:
@@ -62,36 +65,75 @@ class Instances:
             raise
 
     def _delete(self, name: str) -> None:
-        """Google refuses a second operation while the one before it runs, so a conflict is asked again."""
         query = {
             "enableFinalBackup": "true",
             "finalBackupTtlDays": BACKUP_DAYS,
             "finalBackupDescription": "deleted by the platform",
         }
 
-        for _ in range(ATTEMPTS):
-            try:
-                self.account.call("DELETE", f"{self.root}/{name}", query=query)
-            except GoogleError as e:
-                if e.status == MISSING:
-                    return
-
-                if e.status != CONFLICT:
-                    raise DatabaseProviderError(str(e)) from e
-            else:
+        try:
+            started = self._patiently("DELETE", name, query=query)
+        except GoogleError as e:
+            if e.status == MISSING:
                 return
+
+            raise DatabaseProviderError(str(e)) from e
+
+        problem = self._problem_of(str(started.get("name") or ""))
+
+        if problem:
+            raise DatabaseProviderError(f"{name} was not deleted: {problem}")
+
+    def _patiently(
+        self,
+        method: str,
+        name: str,
+        body: Record | None = None,
+        query: Record | None = None,
+    ) -> Record:
+        """The answer; Google refuses an operation while another one runs, so a conflict is asked again."""
+        for attempt in range(ATTEMPTS):
+            try:
+                return self.account.call(
+                    method, f"{self.root}/{name}", body=body, query=query
+                )
+            except GoogleError as e:
+                if e.status != CONFLICT or attempt == ATTEMPTS - 1:
+                    raise
 
             self.sleep(INTERVAL)
 
-        raise DatabaseProviderError(
-            f"{name} is busy with another operation: delete it again later"
-        )
+        raise AssertionError("unreachable")
+
+    def _problem_of(self, operation: str) -> str:
+        """Why the operation failed, asked for a moment; empty when it ended well, still runs or cannot be read."""
+        for _ in range(WATCHED):
+            try:
+                found = self.account.call(
+                    "GET", f"{self.project}/operations/{operation}"
+                )
+            except GoogleError as e:
+                log.info("operation %s not read: %s", operation, e)
+
+                return ""
+
+            errors = (found.get("error") or {}).get("errors") or []
+
+            if errors:
+                return "; ".join(str(e.get("message") or e.get("code")) for e in errors)
+
+            if found.get("status") == DONE:
+                return ""
+
+            self.sleep(INTERVAL)
+
+        return ""
 
     def _protect(self, name: str, on: bool) -> None:
         body = {"settings": {"deletionProtectionEnabled": on}}
 
         try:
-            self.account.call("PATCH", f"{self.root}/{name}", body)
+            self._patiently("PATCH", name, body)
         except GoogleError as e:
             raise DatabaseProviderError(str(e)) from e
 

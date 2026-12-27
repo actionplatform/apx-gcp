@@ -21,9 +21,11 @@ def instance_of(owner: Owner, spec: DatabaseSpec) -> str:
 
 
 def labels_of(spec: DatabaseSpec) -> dict[str, str]:
+    """`ap-database` is the name the platform makes once per database, so an instance tells which password it holds."""
     return labels(
         organization=spec.organization,
         project=spec.project,
         app=spec.app,
         scope=spec.scope,
+        database=spec.name,
     )

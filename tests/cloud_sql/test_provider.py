@@ -3,6 +3,7 @@ from __future__ import annotations
 import unittest
 from dataclasses import replace
 
+from action_platform.abc.network import Origin
 from action_platform.database_provider import DatabaseProviderError, DatabaseSpec
 from fakes.google import OWNER, PROJECT, VALUE, FakeGoogle, signer
 from fakes.sql import FakeSql
@@ -64,7 +65,7 @@ class CreateTest(Case):
             {
                 "sslMode": "ENCRYPTED_ONLY",
                 "ipv4Enabled": True,
-                "authorizedNetworks": [{"name": "internet", "value": "0.0.0.0/0"}],
+                "authorizedNetworks": [{"value": "0.0.0.0/0"}],
             },
         )
         self.assertTrue(settings["deletionProtectionEnabled"])
@@ -122,11 +123,22 @@ class CreateTest(Case):
 
     def test_an_instance_of_someone_else_is_not_taken(self):
         self.made()
-        self.only["settings"]["userLabels"]["ap-app"] = "billing"
+        other = replace(SPEC, name="orders_dev_2")
 
         for act in (self.provider().ensure, self.provider().delete):
-            with self.assertRaisesRegex(DatabaseProviderError, "do not name this app"):
-                act(SPEC)
+            with self.assertRaisesRegex(DatabaseProviderError, "this database"):
+                act(other)
+
+        with self.assertRaisesRegex(DatabaseProviderError, "is not private"):
+            self.provider().ensure(replace(SPEC, access="private"))
+
+    def test_a_public_database_is_opened_to_the_sources_named(self):
+        self.provider().ensure(replace(SPEC, sources=("192.0.2.0/24", "198.51.100.1")))
+        found = self.only["settings"]["ipConfiguration"]["authorizedNetworks"]
+
+        self.assertEqual(
+            found, [{"value": "192.0.2.0/24"}, {"value": "198.51.100.1/32"}]
+        )
 
     def test_what_cloud_sql_would_refuse_is_refused_before_any_call(self):
         for changed in (
@@ -135,6 +147,7 @@ class CreateTest(Case):
             {"password": ""},
             {"options": {"region": "Iowa"}},
             {"options": {"tier": "large"}},
+            {"sources": ("2001:db8::/32",)},
         ):
             with self.subTest(**changed), self.assertRaises(DatabaseProviderError):
                 self.provider().ensure(replace(SPEC, **changed))
@@ -207,6 +220,15 @@ class DeleteTest(Case):
 
         self.assertTrue(self.only["settings"]["deletionProtectionEnabled"])
 
+    def test_a_delete_that_fails_once_accepted_is_an_error(self):
+        spec = self.made()
+        self.sql.operation = {"error": {"errors": [{"message": "backup failed"}]}}
+
+        with self.assertRaisesRegex(DatabaseProviderError, "backup failed"):
+            self.provider().delete(spec)
+
+        self.assertTrue(self.only["settings"]["deletionProtectionEnabled"])
+
     def test_one_that_cannot_be_backed_up_is_kept(self):
         spec = self.made()
 
@@ -241,7 +263,10 @@ class ConnectionTest(Case):
         self.assertEqual([s.ok for s in self.provider().check()], [True, False])
 
     def test_public_is_the_default_and_a_project_is_required(self):
-        self.assertEqual(CloudSqlProvider.access[0], "public")
+        origin = Origin(target="gcp/cloud-run")
+
+        self.assertEqual(self.provider().preferred([origin]), "public")
+        self.assertFalse(self.provider().reach("private", origin).ok)
 
         with self.assertRaisesRegex(DatabaseProviderError, "<project id>"):
             CloudSqlProvider({})

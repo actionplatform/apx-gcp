@@ -8,12 +8,14 @@ import time
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 
+from action_platform.abc.network import Origin
 from action_platform.database_provider import (
     Access,
     DatabaseInfo,
     DatabaseProvider,
     DatabaseProviderError,
     DatabaseSpec,
+    Reach,
     Step,
 )
 
@@ -72,6 +74,16 @@ class CloudSqlProvider(DatabaseProvider):
         except GoogleError as e:
             raise DatabaseProviderError(str(e)) from e
 
+    def reach(self, access: Access, origin: Origin) -> Reach:
+        if access == "public":
+            return Reach(True)
+
+        return Reach(
+            False,
+            "a private Cloud SQL database answers only inside its VPC network, and the "
+            f"platform cannot put {origin.target or 'this app'} in one",
+        )
+
     def validate(self, access: Access, options: Mapping[str, str]) -> None:
         DatabaseSettings.parse(options)
 
@@ -114,6 +126,9 @@ class CloudSqlProvider(DatabaseProvider):
             )
 
         owned(found, spec)
+
+        if is_public(found) != (spec.access == "public"):
+            raise DatabaseProviderError(f"{name} exists and is not {spec.access}")
 
         if found.get("state") == DELETING:
             raise DatabaseProviderError(
@@ -196,7 +211,7 @@ class CloudSqlProvider(DatabaseProvider):
                 "deletionProtectionEnabled": True,
                 "backupConfiguration": {"enabled": True},
                 "ipConfiguration": settings.addresses(
-                    spec.access, self.account.project.id
+                    spec.access, self.account.project.id, spec.sources
                 ),
                 "userLabels": labels_of(spec),
             },
@@ -215,6 +230,12 @@ def labels_in(found: Record) -> dict[str, str]:
     return dict((found.get("settings") or {}).get("userLabels") or {})
 
 
+def is_public(found: Record) -> bool:
+    addresses = (found.get("settings") or {}).get("ipConfiguration") or {}
+
+    return bool(addresses.get("ipv4Enabled"))
+
+
 def managed(found: Record) -> None:
     if labels_in(found).get("managed-by") != MANAGED_BY:
         raise DatabaseProviderError(f"{found['name']} was not created by the platform")
@@ -225,5 +246,5 @@ def owned(found: Record, spec: DatabaseSpec) -> None:
 
     if any(held.get(key) != value for key, value in labels_of(spec).items()):
         raise DatabaseProviderError(
-            f"{found['name']} exists and its labels do not name this app and scope"
+            f"{found['name']} exists and its labels do not name this database"
         )

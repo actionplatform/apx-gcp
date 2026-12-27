@@ -84,7 +84,7 @@ Each database is one Cloud SQL for PostgreSQL instance of the Enterprise edition
 
 | Asked per database | Default | |
 |---|---|---|
-| access | public | public: an address on the internet, open to any source; private: an address of a VPC network and no public one |
+| access | public | public: an address on the internet, open to any source unless the platform names some; private: an address of a VPC network and no public one |
 | `region` | `us-central1` | where it runs |
 | `tier` | `db-f1-micro` | `db-f1-micro`, `db-g1-small` or `db-custom-<vCPUs>-<memory in MB>` |
 | `network` | `default` | private only: a network whose private services access is already set up; the platform does not set it up |
