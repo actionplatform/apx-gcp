@@ -1,6 +1,6 @@
 [project]
 name = "apx-gcp"
-version = "0.0.0"
+version = "0.1.0"
 description = "Google Cloud for Action Platform, keyless: the gcp/cloud-run deploy target and the gcp-secret-manager secrets backend."
 readme = "README.md"
 license = "Apache-2.0"
