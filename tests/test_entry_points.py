@@ -5,12 +5,14 @@ from importlib.metadata import entry_points
 
 from apx_gcp.cloud_dns import CloudDnsProvider
 from apx_gcp.cloud_run import CloudRunPlugin, CloudRunTarget
+from apx_gcp.cloud_sql import CloudSqlProvider
 from apx_gcp.secret_manager import SecretManagerBackend
 from apx_gcp.shared.account.connect import SCRIPT
 
 EXPECTED = {
     "action_platform.plugins": {"gcp-cloud-run": CloudRunPlugin},
     "action_platform.deploy_target": {"gcp/cloud-run": CloudRunTarget},
+    "action_platform.database_provider": {"gcp-cloud-sql": CloudSqlProvider},
     "action_platform.domain_provider": {"gcp-dns": CloudDnsProvider},
     "action_platform.secret_backend": {"gcp-secret-manager": SecretManagerBackend},
 }
