@@ -1,0 +1,62 @@
+name: Package PyPI
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The release to publish (without the v prefix); the workflow runs on its tag
+        required: true
+      registry:
+        description: Where it goes, the scope the platform deploys to (pypi or testpypi)
+        required: true
+      skip_gates:
+        description: Gates to skip, comma-separated, sent by the platform when a deploy skips a gate the target declares
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  build:
+    name: Build distribution
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/v${{ inputs.version }}
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Pin the version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: sed -i "s/^version = \".*\"/version = \"$VERSION\"/" pyproject.toml
+
+      - name: Build
+        run: pipx run build
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  publish:
+    name: Publish
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: ${{ inputs.registry == 'testpypi' && 'https://test.pypi.org/p/apx-gcp' || 'https://pypi.org/p/apx-gcp' }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: ${{ inputs.registry == 'testpypi' && 'https://test.pypi.org/legacy/' || 'https://upload.pypi.org/legacy/' }}

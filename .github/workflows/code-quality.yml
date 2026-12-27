@@ -1,0 +1,20 @@
+name: Code Quality
+
+on:
+  pull_request:
+  push:
+    branches: [master, develop]
+
+jobs:
+  check:
+    if: ${{ !startsWith(github.head_ref, 'release/') && !startsWith(github.head_ref, 'chore/sync-master') && github.head_ref != 'develop' && !(github.event_name == 'push' && github.ref == 'refs/heads/master') && !startsWith(github.event.head_commit.message, 'chore(release)') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev]"
+      - run: ruff check . && ruff format --check .
+      - run: lint-imports
+      - run: pytest -q

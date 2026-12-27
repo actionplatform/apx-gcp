@@ -1,0 +1,10 @@
+__pycache__/
+*.egg-info/
+dist/
+build/
+.venv/
+.DS_Store
+.worktrees/
+.pytest_cache/
+.ruff_cache/
+.import_linter_cache/
