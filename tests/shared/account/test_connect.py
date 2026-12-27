@@ -12,6 +12,7 @@ from tempfile import TemporaryDirectory
 import fakes
 from fakes.google import NUMBER, OWNER, PROJECT, VALUE
 
+from apx_gcp.cloud_run.permissions import DEPLOY
 from apx_gcp.shared.account.connect import SCRIPT, connect_command
 from apx_gcp.shared.naming.owner import Owner
 
@@ -20,6 +21,8 @@ OURS = "https://platform.example.com"
 OTHER = "https://other.example.com"
 POOL = f"projects/{NUMBER}/locations/global/workloadIdentityPools/{OWNER.pool}"
 SECRETS = f"{OWNER.account('secrets')}@{PROJECT}.iam.gserviceaccount.com"
+RUN = f"{OWNER.account('run')}@{PROJECT}.iam.gserviceaccount.com"
+STEM = OWNER.stem.split("-", 1)[1].replace("-", ".")
 
 
 @unittest.skipIf(sys.platform == "win32", "Cloud Shell runs bash")
@@ -49,13 +52,20 @@ class ConnectScriptTest(unittest.TestCase):
     def state(self) -> dict:
         return json.loads(self.file.read_text())
 
-    def paste(self, service: str, organization: str = "acme", issuer: str = OURS):
+    def paste(
+        self,
+        service: str,
+        organization: str = "acme",
+        issuer: str = OURS,
+        **given: str,
+    ):
         command = connect_command(service).replace("{issuer}", issuer)
         env = {
             **os.environ,
             "PATH": f"{self.root}{os.pathsep}{os.environ['PATH']}",
             "FAKE_PROJECT": str(self.file),
             "PAUSE": "0",
+            **given,
         }
         env.pop("PROJECT_ID", None)
 
@@ -90,8 +100,7 @@ class ConnectScriptTest(unittest.TestCase):
 
     def test_the_secrets_account_trusts_one_subject_and_reaches_its_own_names(self):
         state = self.connected()
-        stem = OWNER.stem.split("-", 1)[1].replace("-", ".")
-        roles = f"projects/{PROJECT}/roles/ap.{stem}.secrets"
+        roles = f"projects/{PROJECT}/roles/ap.{STEM}.secrets"
         member = f"serviceAccount:{SECRETS}"
         condition = (
             f"title={OWNER.stem},expression=resource.name.startsWith("
@@ -112,12 +121,74 @@ class ConnectScriptTest(unittest.TestCase):
             ],
         )
 
-    def test_it_runs_again_without_changing_anything(self):
-        first = self.connected()
-        second = self.connected()
+    def test_the_run_account_trusts_only_deploys_and_acts_only_as_the_runtime(self):
+        state = self.connected("run", GITHUB_OWNER="Acme", REGION="europe-west1")
+        runtime = f"{OWNER.account('run-app')}@{PROJECT}.iam.gserviceaccount.com"
+        member = f"serviceAccount:{RUN}"
+        pool = f"principalSet://iam.googleapis.com/{POOL}"
+        role = f"projects/{PROJECT}/roles/ap.{STEM}.run.deploy"
+        trusted = "roles/iam.workloadIdentityUser"
+        mapping = state["providers"][f"{OWNER.pool}/{OWNER.provider}"]
+        github = state["providers"][f"{OWNER.pool}/github-{OWNER.provider[4:]}"]
 
-        for kind in ("pools", "providers", "accounts", "roles", "bindings", "apis"):
-            self.assertEqual(first[kind], second[kind], kind)
+        self.assertEqual(
+            state["bindings"],
+            [
+                [RUN, trusted, f"{pool}/attribute.deploy/acme", ""],
+                [runtime, "roles/iam.serviceAccountUser", member, ""],
+                [PROJECT, role, member, "None"],
+                [OWNER.stem, "roles/artifactregistry.reader", member, ""],
+                [
+                    OWNER.stem,
+                    "roles/artifactregistry.writer",
+                    f"{pool}/attribute.images/acme",
+                    "",
+                ],
+            ],
+        )
+        self.assertIn(
+            "assertion.sub.startsWith('org:acme:project:') ? 'acme' : '-'",
+            mapping["attribute-mapping"],
+        )
+        self.assertEqual(
+            github["attribute-condition"], "assertion.repository_owner == 'Acme'"
+        )
+        self.assertEqual(state["repositories"][OWNER.stem]["location"], "europe-west1")
+
+    def test_the_role_holds_what_the_plugin_asks_for(self):
+        held = self.connected("run")["roles"][f"ap.{STEM}.run.deploy"]
+
+        self.assertEqual(held["permissions"].split(","), sorted(DEPLOY))
+
+    def test_without_an_owner_no_github_workflow_may_push(self):
+        state = self.connected("run")
+
+        self.assertEqual(list(state["providers"]), [f"{OWNER.pool}/{OWNER.provider}"])
+        self.assertNotIn("artifactregistry.writer", json.dumps(state["bindings"]))
+
+    def test_the_services_of_an_organization_share_no_account_and_no_role(self):
+        self.connected("secrets")
+        state = self.connected("run")
+        members: dict[str, set[str]] = {}
+
+        for _, role, member, _ in state["bindings"]:
+            if role.startswith("projects/"):
+                members.setdefault(role, set()).add(member)
+
+        self.assertEqual(len(state["providers"]), 1)
+        self.assertEqual(len(state["accounts"]), 3)
+        self.assertTrue(all(len(found) == 1 for found in members.values()))
+
+    def test_it_runs_again_without_changing_anything(self):
+        for service in ("secrets", "run"):
+            with self.subTest(service):
+                self.given()
+                first = self.connected(service, GITHUB_OWNER="acme")
+                second = self.connected(service, GITHUB_OWNER="acme")
+                first.pop("calls")
+                second.pop("calls")
+
+                self.assertEqual(first, second)
 
     def test_what_was_deleted_a_moment_ago_comes_back(self):
         state = self.connected()
@@ -175,10 +246,13 @@ class ConnectScriptTest(unittest.TestCase):
             ("unknown", {}),
             ("secrets", {"organization": "Acme'"}),
             ("secrets", {"issuer": "http://platform.example.com"}),
+            ("run", {"GITHUB_OWNER": "acme' || true"}),
         ):
             with self.subTest(service, **kwargs):
                 self.given()
-                quoted = {k: shlex.quote(v) for k, v in kwargs.items()}
+                quoted = {
+                    k: v if k.isupper() else shlex.quote(v) for k, v in kwargs.items()
+                }
 
                 self.assertEqual(self.paste(service, **quoted).returncode, 2)
                 self.assertNotIn("pools", self.state())
