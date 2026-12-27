@@ -14,6 +14,7 @@ CHANGES = {"display-name", "description", "issuer-uri", "attribute-mapping"} | {
     "title",
     "repository-format",
     "location",
+    "immutable-tags",
 }
 
 
@@ -28,8 +29,8 @@ def parse(args: list[str]) -> tuple[list[str], dict[str, str]]:
         elif "=" in arg:
             name, value = arg[2:].split("=", 1)
             flags[name] = value
-        elif arg == "--quiet":
-            flags["quiet"] = "true"
+        elif arg in ("--quiet", "--immutable-tags"):
+            flags[arg[2:]] = "true"
         else:
             flags[arg[2:]] = next(rest)
 

@@ -25,9 +25,8 @@ jobs:
       - name: Read the version from the tag
         id: version
         run: |
-          tag="${GITHUB_REF_NAME}"
-          version="${tag#v}"
-          [ "$version" = "$tag" ] && version="$(cat LAST_VERSION)"
+          [ "$GITHUB_REF_TYPE" = tag ] || { echo "::error::run this workflow on a release tag"; exit 1; }
+          version="${GITHUB_REF_NAME#v}"
           name="${GITHUB_REPOSITORY#*/}"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "image=${IMAGES}/${name,,}" >> "$GITHUB_OUTPUT"
@@ -48,9 +47,7 @@ jobs:
           context: .
           platforms: linux/amd64
           push: true
-          tags: |
-            ${{ steps.version.outputs.image }}:${{ steps.version.outputs.version }}
-            ${{ steps.version.outputs.image }}:latest
+          tags: ${{ steps.version.outputs.image }}:${{ steps.version.outputs.version }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 

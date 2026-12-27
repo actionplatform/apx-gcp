@@ -95,7 +95,8 @@ class ConnectScriptTest(unittest.TestCase):
         found = state["providers"][f"{OWNER.pool}/{OWNER.provider}"]
         self.assertEqual(found["issuer-uri"], OURS)
         self.assertEqual(
-            found["attribute-condition"], "assertion.organization == 'acme'"
+            found["attribute-condition"],
+            "assertion.organization == 'acme' && !has(assertion.actor)",
         )
 
     def test_the_secrets_account_trusts_one_subject_and_reaches_its_own_names(self):
@@ -151,8 +152,10 @@ class ConnectScriptTest(unittest.TestCase):
             mapping["attribute-mapping"],
         )
         self.assertEqual(
-            github["attribute-condition"], "assertion.repository_owner == 'Acme'"
+            github["attribute-condition"],
+            "assertion.repository_owner == 'Acme' && assertion.ref_type == 'tag'",
         )
+        self.assertEqual(state["repositories"][OWNER.stem]["immutable-tags"], "true")
         self.assertEqual(state["repositories"][OWNER.stem]["location"], "europe-west1")
 
     def test_the_role_holds_what_the_plugin_asks_for(self):

@@ -80,7 +80,7 @@ class CloudRunTarget(DeployTarget):
             region=region or "",
             image=image or "",
             port=int(port),
-            health=health,
+            health=f"/{health.lstrip('/')}" if health else "",
             public=bool(public),
             env={str(k): str(v) for k, v in (env or {}).items()},
         )
@@ -106,28 +106,22 @@ class CloudRunTarget(DeployTarget):
         return Scope(spec, account, Services(account, self.pause))
 
     def preflight(self, ctx: Context) -> None:
-        blocking = [c for c in self.readiness(ctx) if c.blocking]
+        """Raises on what stops every action; the image and the service are the deploy's own business, since a rollback and a removal need neither."""
+        checks, _ = self._access(ctx)
+        blocking = [c for c in checks if c.blocking]
 
         if blocking:
             raise DeployError("; ".join(f"{c.id}: {c.detail}" for c in blocking))
 
     def readiness(self, ctx: Context) -> list[Check]:
-        try:
-            account = self.account(ctx)
-        except ProjectUnknown as e:
-            return [Check("gcp.settings", False, str(e), fix=CONFIGURE)]
+        checks, found = self._access(ctx)
 
-        credentials = credentials_check(account)
-
-        if not credentials.ok:
-            return [credentials]
-
-        found = self.scope(ctx, account)
+        if found is None:
+            return checks
 
         return [
-            credentials,
-            permissions_check(account, found.spec),
-            image_check(account, found.spec),
+            *checks,
+            image_check(found.account, found.spec),
             service_check(found.services, found.spec),
         ]
 
@@ -221,6 +215,22 @@ class CloudRunTarget(DeployTarget):
 
         return service.get("uri") if service else None
 
+    def _access(self, ctx: Context) -> tuple[list[Check], Scope | None]:
+        """The checks of the connection, and the scope once it may be reached."""
+        try:
+            account = self.account(ctx)
+        except ProjectUnknown as e:
+            return [Check("gcp.settings", False, str(e), fix=CONFIGURE)], None
+
+        credentials = credentials_check(account)
+
+        if not credentials.ok:
+            return [credentials], None
+
+        found = self.scope(ctx, account)
+
+        return [credentials, permissions_check(account, found.spec)], found
+
     def _ship(
         self, found: Scope, variables: dict[str, str]
     ) -> tuple[str | None, str | None]:
@@ -228,6 +238,7 @@ class CloudRunTarget(DeployTarget):
         spec = found.spec
 
         try:
+            before = serving(found.services.get(spec))
             problem = found.services.apply(spec, desired(spec, variables))
             url = (found.services.get(spec) or {}).get("uri")
         except GoogleError as e:
@@ -236,7 +247,19 @@ class CloudRunTarget(DeployTarget):
         if not problem and url and spec.options.public and spec.options.health:
             problem = self.problem(url.rstrip("/") + spec.options.health)
 
+            if problem and before:
+                problem = f"{problem}; {self._restore(found, before)}"
+
         return url, problem
+
+    def _restore(self, found: Scope, shares: list[tuple[str, int]]) -> str:
+        """Sends the requests back to what served before the deploy, and says how that went."""
+        try:
+            Traffic(found.services, found.spec).share(shares)
+        except (DeployError, GoogleError) as e:
+            return f"the revision before it was not restored: {e}"
+
+        return f"{shares[0][0]} serves again"
 
     def _serving(self, found: Scope, service: Record | None) -> tuple[str, str]:
         """The revision with the largest share of requests, and its image."""

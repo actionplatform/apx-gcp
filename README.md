@@ -42,11 +42,15 @@ Permissions follow platform, organization, service, type. Nothing is shared betw
 
 Deploys of any app of the organization share one service account, `run`. The provider marks a token whose subject starts with `org:<organization>:project:` as a deploy, and the account trusts only that mark for that organization.
 
+A token someone asked the platform for by hand names that person, and the provider refuses it: only the platform's own calls and deploys reach Google Cloud.
+
+The names come from the organization's slug. After a rename, run each command again and move the resources over: the ones made under the old slug stay in the project, and the new service accounts do not reach them.
+
 To disconnect a service, delete its service account. To disconnect an organization, delete its provider.
 
 ## Deploys on gcp/cloud-run
 
-The CI pushes `<image>:<version>` to Artifact Registry on every release. A deploy points the scope's service, `ap-<platform>-<organization>-<app>-<scope>-<hash>`, at that tag, waits for the new revision and asks its health route to answer. A rollback or a traffic split moves requests between revisions, without a build.
+The CI pushes `<image>:<version>` to Artifact Registry on every release. A deploy points the scope's service, `ap-<platform>-<organization>-<app>-<scope>-<hash>`, at that tag, waits for the new revision and asks its health route to answer. When it does not, the requests go back to the revision that served before, and the deploy fails. A rollback or a traffic split moves requests between revisions, without a build.
 
 | Setting of the target | Default | |
 |---|---|---|
@@ -66,7 +70,9 @@ The connect command takes two variables in front of `sh`: `REGION`, for the imag
 | Service Account User | run a service as `ap-<platform>-<organization>-run-app` | that service account, which holds no role |
 | Artifact Registry Writer, for GitHub | push images | the organization's repository |
 
-Google does not evaluate IAM conditions on the name of a Cloud Run service, so `run.deploy` reaches every service of the project. Two organizations that must not touch each other's services need a project each. `setIamPolicy` is what Google asks to make a service public.
+Google does not evaluate IAM conditions on the name of a Cloud Run service, so `run.deploy` reaches every service of the project. Two organizations that must not touch each other's services need a project each. `setIamPolicy` is what Google asks to make a service public. Whoever may read Cloud Run services in the project reads the variables of their revisions.
+
+The image repository refuses to move a tag that exists, so a published release keeps its image. GitHub Actions push only from a tag, and every repository of `GITHUB_OWNER` is trusted alike: any of them may publish a new tag of any image of the organization. If that owner is renamed or deleted on GitHub, run the command again with the new name, since someone else may register the old one.
 
 Hostnames of the domains service are not bound: a service answers on its `run.app` url.
 

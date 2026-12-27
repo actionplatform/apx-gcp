@@ -16,6 +16,7 @@ from fakes.google import (
     PROJECT,
     VALUE,
     FakeGoogle,
+    error,
     signer,
 )
 from fakes.run import BROKEN, FakeRun
@@ -135,6 +136,22 @@ class DeployTest(Case):
 
         self.assertFalse(result.ok)
         self.assertIn("503", result.error)
+
+    def test_a_release_that_does_not_answer_gives_the_requests_back(self):
+        run = FakeRun()
+        self.target(run).deploy(self.ctx())
+        result = self.target(run, "answered 503").deploy(self.ctx("1.1.0"))
+
+        self.assertFalse(result.ok)
+        self.assertIn("r1 serves again", result.error)
+        self.assertEqual(run.services[SERVICE]["trafficStatuses"][0]["revision"], "r1")
+
+    def test_a_health_route_is_asked_with_or_without_its_slash(self):
+        for given, path in (("up", "/up"), ("/up", "/up")):
+            with self.subTest(given):
+                result = self.target(FakeRun(), health=given).deploy(self.ctx())
+
+                self.assertEqual(self.asked[-1], result.url + path)
 
     def test_a_deploy_without_an_app_is_refused(self):
         with self.assertRaisesRegex(DeployError, "names no app"):
@@ -265,6 +282,16 @@ class ReadinessTest(Case):
     def test_an_image_that_was_not_pushed_blocks(self):
         self.assertTrue(self.checks(FakeRun(tags=()))["image.published"].blocking)
 
+    def test_an_image_of_ones_own_that_cannot_be_read_only_warns(self):
+        run = FakeRun()
+        run.images = mock.Mock(side_effect=error(403, "denied"))
+        image = "us-docker.pkg.dev/other/images/api"
+        found = self.target(run, image=image).readiness(self.ctx())
+        check = next(c for c in found if c.id == "image.published")
+
+        self.assertFalse(check.blocking)
+        self.assertEqual(check.severity, "warning")
+
     def test_a_rollout_blocks_and_a_failed_revision_only_warns(self):
         for run, blocking in (
             (FakeRun(reconciling=True), True),
@@ -276,11 +303,11 @@ class ReadinessTest(Case):
 
                 self.assertEqual(check.blocking, blocking)
 
-    def test_preflight_raises_what_blocks(self):
-        self.target(FakeRun()).preflight(self.ctx())
+    def test_preflight_stops_on_access_and_leaves_the_image_to_the_deploy(self):
+        self.target(FakeRun(tags=())).preflight(self.ctx())
 
-        with self.assertRaisesRegex(DeployError, "image.published"):
-            self.target(FakeRun(tags=())).preflight(self.ctx())
+        with self.assertRaisesRegex(DeployError, "gcp.permissions"):
+            self.target(FakeRun(granted=())).preflight(self.ctx())
 
 
 class NameTest(unittest.TestCase):

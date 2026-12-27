@@ -57,6 +57,9 @@ class Traffic:
 
         return revision
 
+    def share(self, shares: list[tuple[str, int]]) -> None:
+        self._shift(self.services.require(self.spec), shares)
+
     def _ready(self) -> list[Record]:
         return [r for r in self.services.revisions(self.spec) if ready(r)]
 

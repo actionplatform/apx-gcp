@@ -54,6 +54,9 @@ def image_check(account: ServiceAccount, spec: Spec) -> Check:
     try:
         found = published(account, artifact, spec.version)
     except GoogleError as e:
+        if spec.options.image:
+            return Check(name, True, f"not checked: {e}", severity="warning")
+
         return Check(name, False, str(e), fix=RECONNECT)
 
     if found:

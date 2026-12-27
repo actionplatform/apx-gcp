@@ -90,7 +90,7 @@ federation() {
 
   provider "org-$OWNER" "$ISSUER" "$HOST > $ORGANIZATION" \
     "google.subject=assertion.sub,attribute.deploy=assertion.sub.startsWith('org:$ORGANIZATION:project:') ? '$ORGANIZATION' : '-'" \
-    "assertion.organization == '$ORGANIZATION'"
+    "assertion.organization == '$ORGANIZATION' && !has(assertion.actor)"
 }
 
 account() {
@@ -144,7 +144,7 @@ secrets() {
 images() {
   gcloud artifacts repositories describe "$STEM" --project "$PROJECT_ID" --location "$REGION" >/dev/null 2>&1 \
     || gcloud artifacts repositories create "$STEM" --project "$PROJECT_ID" --location "$REGION" \
-      --repository-format docker --description "$HOST > $ORGANIZATION > run"
+      --repository-format docker --immutable-tags --description "$HOST > $ORGANIZATION > run"
 
   retry gcloud artifacts repositories add-iam-policy-binding "$STEM" --project "$PROJECT_ID" --location "$REGION" \
     --role roles/artifactregistry.reader --member "serviceAccount:$ACCOUNT"
@@ -153,7 +153,7 @@ images() {
 
   provider "github-$OWNER" https://token.actions.githubusercontent.com "$HOST > $ORGANIZATION > run > images" \
     "google.subject='github:' + assertion.repository,attribute.images='$ORGANIZATION'" \
-    "assertion.repository_owner == '$GITHUB_OWNER'"
+    "assertion.repository_owner == '$GITHUB_OWNER' && assertion.ref_type == 'tag'"
   retry gcloud artifacts repositories add-iam-policy-binding "$STEM" --project "$PROJECT_ID" --location "$REGION" \
     --role roles/artifactregistry.writer \
     --member "principalSet://iam.googleapis.com/$POOL_NAME/attribute.images/$ORGANIZATION"
