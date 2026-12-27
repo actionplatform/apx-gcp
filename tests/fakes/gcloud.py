@@ -29,7 +29,7 @@ def parse(args: list[str]) -> tuple[list[str], dict[str, str]]:
         elif "=" in arg:
             name, value = arg[2:].split("=", 1)
             flags[name] = value
-        elif arg in ("--quiet", "--immutable-tags"):
+        elif arg in ("--quiet", "--immutable-tags", "--all"):
             flags[arg[2:]] = "true"
         else:
             flags[arg[2:]] = next(rest)
@@ -84,6 +84,16 @@ def bind(state: dict, target: str, flags: dict) -> None:
         held.append(row)
 
 
+def unbind(state: dict, target: str, flags: dict) -> None:
+    held = state.setdefault("bindings", [])
+    kept = [r for r in held if r[:3] != [target, flags["role"], flags["member"]]]
+
+    if kept == held:
+        sys.exit("Policy bindings with the specified member and role not found!")
+
+    state["bindings"] = kept
+
+
 def run(state: dict, args: list[str]) -> None:
     words, flags = parse(args)
     line = " ".join(words)
@@ -113,6 +123,10 @@ def run(state: dict, args: list[str]) -> None:
             resource(state, "roles", verb, name, flags)
         case ["projects", "add-iam-policy-binding", name]:
             bind(state, name, flags)
+        case ["projects", "remove-iam-policy-binding", name]:
+            unbind(state, name, flags)
+        case ["dns", "managed-zones", "describe", name]:
+            print(state["zones"][name])
         case ["artifacts", "repositories", "add-iam-policy-binding", name]:
             bind(state, name, flags)
         case ["artifacts", "repositories", verb, name]:
