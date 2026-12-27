@@ -1,11 +1,11 @@
 [project]
 name = "apx-gcp"
 version = "0.0.0"
-description = "Google Cloud for Action Platform, keyless through Workload Identity Federation."
+description = "Google Cloud for Action Platform, keyless: the gcp-secret-manager secrets backend."
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.11"
-keywords = ["gcp", "google-cloud", "action-platform"]
+keywords = ["gcp", "google-cloud", "secret-manager", "action-platform"]
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Intended Audience :: Developers",
@@ -24,6 +24,9 @@ Issues = "https://github.com/actionplatform/apx-gcp/issues"
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.6", "import-linter>=2", "action-platform[mcp]"]
 
+[project.entry-points."action_platform.secret_backend"]
+gcp-secret-manager = "apx_gcp.secret_manager:SecretManagerBackend"
+
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
@@ -31,9 +34,13 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools.packages.find]
 include = ["apx_gcp*"]
 
+[tool.setuptools.package-data]
+apx_gcp = ["shared/connect/*.sh"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "--import-mode=importlib"
+pythonpath = ["tests"]
 
 [tool.ruff]
 line-length = 88
@@ -46,5 +53,6 @@ root_package = "apx_gcp"
 
 [[tool.importlinter.contracts]]
 name = "shared knows no service"
-type = "layers"
-layers = ["apx_gcp.shared"]
+type = "forbidden"
+source_modules = ["apx_gcp.shared"]
+forbidden_modules = ["apx_gcp.secret_manager"]
