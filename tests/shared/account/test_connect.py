@@ -158,6 +158,84 @@ class ConnectScriptTest(unittest.TestCase):
         self.assertEqual(state["repositories"][OWNER.stem]["immutable-tags"], "true")
         self.assertEqual(state["repositories"][OWNER.stem]["location"], "europe-west1")
 
+    def test_the_dns_account_writes_only_the_zones_and_types_named(self):
+        self.given(zones={"acme-com": "111", "shop": "222"})
+        everywhere = self.connected("dns")["bindings"]
+        named = self.connected("dns", ZONES="acme-com,shop")["bindings"]
+        account = f"{OWNER.account('dns')}@{PROJECT}.iam.gserviceaccount.com"
+        roles = f"projects/{PROJECT}/roles/ap.{STEM}.dns"
+
+        self.assertEqual(
+            [row[:3] for row in named],
+            [
+                [
+                    account,
+                    "roles/iam.workloadIdentityUser",
+                    f"principal://iam.googleapis.com/{POOL}/subject/org:acme:platform:domains",
+                ],
+                [PROJECT, f"{roles}.zones", f"serviceAccount:{account}"],
+                [PROJECT, f"{roles}.records", f"serviceAccount:{account}"],
+            ],
+        )
+        self.assertEqual(
+            {k: v["permissions"] for k, v in self.state()["roles"].items()},
+            {
+                f"ap.{STEM}.dns.zones": "dns.changes.create,dns.managedZones.list,"
+                "dns.resourceRecordSets.list",
+                f"ap.{STEM}.dns.records": "dns.resourceRecordSets.create,"
+                "dns.resourceRecordSets.delete,dns.resourceRecordSets.get,"
+                "dns.resourceRecordSets.update",
+            },
+        )
+        self.assertNotIn("managedZones", everywhere[-1][3])
+        self.assertTrue(everywhere[-1][3].endswith("endsWith('/TXT'))"))
+        self.assertTrue(
+            named[-1][3].endswith(
+                "&& (resource.name.extract('/managedZones/{zone}/') == '111'"
+                " || resource.name.extract('/managedZones/{zone}/') == '222')"
+            )
+        )
+
+    def test_the_sql_account_reaches_only_instances_of_its_own_name(self):
+        state = self.connected("sql")
+        account = f"{OWNER.account('sql')}@{PROJECT}.iam.gserviceaccount.com"
+        role = f"ap.{STEM}.sql.instances"
+        condition = (
+            f"title={OWNER.stem},expression=resource.name.startsWith("
+            f"'projects/{PROJECT}/instances/{OWNER.stem}-')"
+        )
+
+        self.assertEqual(
+            state["bindings"],
+            [
+                [
+                    account,
+                    "roles/iam.workloadIdentityUser",
+                    f"principal://iam.googleapis.com/{POOL}/subject/org:acme:platform:databases",
+                    "",
+                ],
+                [
+                    PROJECT,
+                    f"projects/{PROJECT}/roles/{role}",
+                    f"serviceAccount:{account}",
+                    condition,
+                ],
+            ],
+        )
+        self.assertEqual(
+            state["roles"][role]["permissions"],
+            "cloudsql.backupRuns.create,cloudsql.instances.create,"
+            "cloudsql.instances.delete,cloudsql.instances.get,"
+            "cloudsql.instances.update",
+        )
+
+    def test_a_wider_grant_that_cannot_be_taken_back_stops_the_command(self):
+        self.given(refused=["projects remove-iam-policy-binding"])
+        done = self.paste("dns")
+
+        self.assertNotEqual(done.returncode, 0)
+        self.assertNotIn(NUMBER, done.stdout)
+
     def test_the_role_holds_what_the_plugin_asks_for(self):
         held = self.connected("run")["roles"][f"ap.{STEM}.run.deploy"]
 
@@ -171,6 +249,8 @@ class ConnectScriptTest(unittest.TestCase):
 
     def test_the_services_of_an_organization_share_no_account_and_no_role(self):
         self.connected("secrets")
+        self.connected("dns")
+        self.connected("sql")
         state = self.connected("run")
         members: dict[str, set[str]] = {}
 
@@ -179,11 +259,11 @@ class ConnectScriptTest(unittest.TestCase):
                 members.setdefault(role, set()).add(member)
 
         self.assertEqual(len(state["providers"]), 1)
-        self.assertEqual(len(state["accounts"]), 3)
+        self.assertEqual(len(state["accounts"]), 5)
         self.assertTrue(all(len(found) == 1 for found in members.values()))
 
     def test_it_runs_again_without_changing_anything(self):
-        for service in ("secrets", "run"):
+        for service in ("secrets", "run", "dns", "sql"):
             with self.subTest(service):
                 self.given()
                 first = self.connected(service, GITHUB_OWNER="acme")
@@ -250,6 +330,7 @@ class ConnectScriptTest(unittest.TestCase):
             ("secrets", {"organization": "Acme'"}),
             ("secrets", {"issuer": "http://platform.example.com"}),
             ("run", {"GITHUB_OWNER": "acme' || true"}),
+            ("dns", {"ZONES": "acme') || ('"}),
         ):
             with self.subTest(service, **kwargs):
                 self.given()

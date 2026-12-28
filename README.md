@@ -5,6 +5,8 @@ Google Cloud for [Action Platform](https://github.com/actionplatform/action-plat
 | Plugin | Provides | Entry point |
 |--------|----------|-------------|
 | `gcp-cloud-run` | the `gcp/cloud-run` deploy target (one Cloud Run service per scope) and its overlay | `apx_gcp.cloud_run:CloudRunPlugin` |
+| `gcp-cloud-sql` | the `gcp-cloud-sql` database provider (one PostgreSQL instance per app and scope) | `apx_gcp.cloud_sql:CloudSqlProvider` |
+| `gcp-dns` | the `gcp-dns` domain provider (the project's public Cloud DNS zones) | `apx_gcp.cloud_dns:CloudDnsProvider` |
 | `gcp-secret-manager` | the `gcp-secret-manager` secrets backend (Secret Manager, one secret per value) | `apx_gcp.secret_manager:SecretManagerBackend` |
 
 ## Install
@@ -13,7 +15,7 @@ Google Cloud for [Action Platform](https://github.com/actionplatform/action-plat
 pip install apx-gcp
 ```
 
-Next to the CLI. Requires Python 3.11+ and `action-platform>=0.112.0`. No Google SDK is needed: the package calls Google's REST APIs over HTTPS.
+Next to the CLI. Requires Python 3.11+ and `action-platform>=0.116.0`. No Google SDK is needed: the package calls Google's REST APIs over HTTPS.
 
 ## Connect a Google Cloud project
 
@@ -76,6 +78,40 @@ The image repository refuses to move a tag that exists, so a published release k
 
 Hostnames of the domains service are not bound: a service answers on its `run.app` url.
 
+## Databases on gcp-cloud-sql
+
+Each database is one Cloud SQL for PostgreSQL instance of the Enterprise edition, `ap-<platform>-<organization>-<app>-<scope>-<hash>`, in one zone, with 10 GB that grow on their own, daily backups and deletion protection. **Google bills it from the moment it is created.** Creation takes some minutes, during which the database reads as pending.
+
+| Asked per database | Default | |
+|---|---|---|
+| access | public | public: an address on the internet, open to any source unless the platform names some; private: an address of a VPC network and no public one |
+| `region` | `us-central1` | where it runs |
+| `tier` | `db-f1-micro` | `db-f1-micro`, `db-g1-small` or `db-custom-<vCPUs>-<memory in MB>` |
+| `network` | `default` | private only: a network whose private services access is already set up; the platform does not set it up |
+
+Both kinds refuse a connection without TLS. A public one is guarded by TLS and its 40-character password alone, and a private one is reached only by what runs in the network, which a `gcp/cloud-run` service does not.
+
+`DATABASE_URL` names the user and the database `postgres`, which every instance is born with. Making others takes permissions Google cannot limit to the organization's instances.
+
+Deleting a database turns its protection off and deletes the instance after a final backup, which Google keeps for 30 days. An instance that failed cannot be backed up, so it is left for you to delete.
+
+| Role | Permissions | Limit |
+|------|-------------|-------|
+| `sql.instances` | `cloudsql.instances.create`, `get`, `update`, `delete`; `cloudsql.backupRuns.create` for the final backup | instances whose name starts with `ap-<platform>-<organization>-` |
+
+**Test** acts as the service account and reads an instance that does not exist; it creates nothing.
+
+## Domains on gcp-dns
+
+The platform lists the project's public zones, reads their records, and creates, replaces and deletes `A`, `AAAA`, `CNAME` and `TXT` records. Writing a record replaces every value of that name and type. Zones private to a network are not shown, a record answered by a routing policy is not changed, and no domain is sold: buy it at a registrar and point it at the zone's name servers.
+
+| Role | Permissions | Limit |
+|------|-------------|-------|
+| `dns.zones` | `dns.managedZones.list`; `dns.resourceRecordSets.list`; `dns.changes.create` | the project: it reads every zone, and changes nothing without the role below |
+| `dns.records` | `dns.resourceRecordSets.create`, `get`, `update`, `delete` | `A`, `AAAA`, `CNAME` and `TXT` records of the zones in `ZONES` |
+
+Put `ZONES=<zone name>,<zone name>` in front of the command's `sh` to name the zones the organization may write to, up to 8, by their Cloud DNS names. Without it the organization writes to every zone of the project. Running the command again replaces the list, so repeat `ZONES` every time.
+
 ## Secrets on gcp-secret-manager
 
 Each value is a secret named `ap-<platform>-<organization>-<app>-<scope>-<hash>-<NAME>`, replicated automatically, labelled `managed-by`, `ap-app` and `ap-scope`. A value holds up to 64 KiB, and a name letters, digits, `-` and `_`.
@@ -95,6 +131,8 @@ Writing a value adds a version and destroys the ones before it, so a replaced va
 apx_gcp/
   shared/          account/ (project, federation, API calls, connect command), connect/ (the script), naming/
   cloud_run/       gcp/cloud-run target, services, traffic, checks, plugin, overlays/
+  cloud_sql/       gcp-cloud-sql provider, instances, settings, state, naming
+  cloud_dns/       gcp-dns provider, zones, names
   secret_manager/  gcp-secret-manager backend, store, names, check
 ```
 
