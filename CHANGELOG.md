@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.3.0 — 2026-12-28
+
+### Features
+- **sql:** close early public databases to the app's fixed addresses (#17)
+
+### Bug Fixes
+- **sql:** confirm narrowing before reporting it and keep concurrent edits (#19) (#20)
+
+### Chores
+- **deps:** bump the actions group with 2 updates (#5)
+
 ## v0.2.0 — 2026-12-28
 
 ### Features
