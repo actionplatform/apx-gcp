@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.2.0 — 2026-12-28
+
+### Features
+- **sql:** add the gcp-cloud-sql database provider (#4) (#12)
+- **dns:** add the gcp-dns domain provider (#3) (#11)
+
 ## v0.1.0 — 2026-12-27
 
 ### Features
