@@ -14,12 +14,17 @@ from apx_gcp.shared.account.federation import ServiceAccount
 URL = "https://sqladmin.googleapis.com/v1"
 MISSING = 404
 CONFLICT = 409
+STALE = 412
 BACKUP_DAYS = 30
 WATCHED = 6
 DONE = "DONE"
 ATTEMPTS = 24
 INTERVAL = 5
 log = logging.getLogger(__name__)
+
+
+class StaleSettings(DatabaseProviderError):
+    """The instance's settings changed since they were read."""
 
 
 class Instances:
@@ -52,16 +57,24 @@ class Instances:
 
         return True
 
-    def readdress(self, name: str, addresses: Record) -> None:
-        """Replace the instance's `ipConfiguration`, which Cloud SQL applies without a restart."""
-        body = {"settings": {"ipConfiguration": addresses}}
+    def readdress(self, name: str, addresses: Record, version: str) -> None:
+        """Replace the instance's `ipConfiguration`, which Cloud SQL applies without a restart, only while its settings are still at `version`; returns once Cloud SQL confirms it."""
+        body = {"settings": {"ipConfiguration": addresses, "settingsVersion": version}}
 
         try:
             started = self._patiently("PATCH", name, body)
         except GoogleError as e:
+            if e.status == STALE:
+                raise StaleSettings(str(e)) from e
+
             raise DatabaseProviderError(str(e)) from e
 
-        problem = self._problem_of(str(started.get("name") or ""))
+        problem = self._problem_of(str(started.get("name") or ""), ATTEMPTS)
+
+        if problem is None:
+            raise DatabaseProviderError(
+                f"{name} has not confirmed its new addresses yet: try again"
+            )
 
         if problem:
             raise DatabaseProviderError(f"{name} kept its addresses: {problem}")
@@ -119,9 +132,9 @@ class Instances:
 
         raise AssertionError("unreachable")
 
-    def _problem_of(self, operation: str) -> str:
-        """Why the operation failed, asked for a moment; empty when it ended well, still runs or cannot be read."""
-        for _ in range(WATCHED):
+    def _problem_of(self, operation: str, asked: int = WATCHED) -> str | None:
+        """Why the operation failed, empty when it ended well; None when it still runs after `asked` looks or cannot be read."""
+        for _ in range(asked):
             try:
                 found = self.account.call(
                     "GET", f"{self.project}/operations/{operation}"
@@ -129,7 +142,7 @@ class Instances:
             except GoogleError as e:
                 log.info("operation %s not read: %s", operation, e)
 
-                return ""
+                return None
 
             errors = (found.get("error") or {}).get("errors") or []
 
@@ -141,7 +154,7 @@ class Instances:
 
             self.sleep(INTERVAL)
 
-        return ""
+        return None
 
     def _protect(self, name: str, on: bool) -> None:
         body = {"settings": {"deletionProtectionEnabled": on}}

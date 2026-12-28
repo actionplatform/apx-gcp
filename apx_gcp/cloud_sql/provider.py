@@ -19,7 +19,12 @@ from action_platform.database_provider import (
     Step,
 )
 
-from apx_gcp.cloud_sql.instances import BACKUP_DAYS, Instances, protected
+from apx_gcp.cloud_sql.instances import (
+    BACKUP_DAYS,
+    Instances,
+    StaleSettings,
+    protected,
+)
 from apx_gcp.cloud_sql.naming import instance_of, labels_of
 from apx_gcp.cloud_sql.settings import (
     ANYWHERE,
@@ -40,6 +45,7 @@ SERVICE = "sql"
 BUILT_IN = "postgres"
 VERSION = re.compile(r"\d{2}")
 DISK_GB = "10"
+READS = 3
 log = logging.getLogger(__name__)
 
 
@@ -155,6 +161,18 @@ class CloudSqlProvider(DatabaseProvider):
 
         blocks = blocks_of(spec.sources)
         name = self.name_of(spec)
+
+        for _ in range(READS - 1):
+            try:
+                return self._narrowed(spec, name, blocks)
+            except StaleSettings as e:
+                log.info("%s changed while being narrowed, read again: %s", name, e)
+
+        return self._narrowed(spec, name, blocks)
+
+    def _narrowed(
+        self, spec: DatabaseSpec, name: str, blocks: tuple[str, ...]
+    ) -> DatabaseInfo:
         found = self.instances.find(name)
 
         if found is None:
@@ -171,7 +189,9 @@ class CloudSqlProvider(DatabaseProvider):
         known = {network.get("value") for network in kept}
         added = [{"value": block} for block in blocks if block not in known]
         self.instances.readdress(
-            name, {**addresses, "authorizedNetworks": [*kept, *added]}
+            name,
+            {**addresses, "authorizedNetworks": [*kept, *added]},
+            str(found["settings"]["settingsVersion"]),
         )
 
         return info_of(found, spec.access)
