@@ -166,6 +166,116 @@ class CreateTest(Case):
         self.assertNotIn(PASSWORD, str(caught.exception))
 
 
+class NarrowTest(Case):
+    def narrowed(self) -> DatabaseSpec:
+        return replace(self.made(), sources=("198.51.100.1",))
+
+    @property
+    def networks(self) -> list[str]:
+        held = self.only["settings"]["ipConfiguration"]["authorizedNetworks"]
+
+        return [network["value"] for network in held]
+
+    def test_an_early_public_database_takes_only_the_fixed_addresses(self):
+        spec = self.narrowed()
+        self.sql.busy = 1
+
+        info = self.provider().narrow(spec)
+        addresses = self.only["settings"]["ipConfiguration"]
+
+        self.assertEqual((info.external_ref, info.state), (spec.external_ref, "ready"))
+        self.assertEqual(self.networks, ["198.51.100.1/32"])
+        self.assertEqual(addresses["sslMode"], "ENCRYPTED_ONLY")
+        self.assertTrue(addresses["ipv4Enabled"])
+
+    def test_a_network_added_by_hand_stays(self):
+        spec = self.narrowed()
+        held = self.only["settings"]["ipConfiguration"]["authorizedNetworks"]
+        held.append({"value": "192.0.2.0/24", "name": "office"})
+
+        self.provider().narrow(spec)
+
+        self.assertEqual(self.networks, ["192.0.2.0/24", "198.51.100.1/32"])
+
+    def test_one_already_closed_is_not_written(self):
+        spec = self.narrowed()
+        self.provider().narrow(spec)
+        self.sql.refused = {"PATCH": 403}
+
+        self.assertEqual(self.provider().narrow(spec).state, "ready")
+
+    def test_a_refusal_leaves_it_as_it_was(self):
+        spec = self.narrowed()
+        self.sql.refused = {"PATCH": 403}
+
+        with self.assertRaises(DatabaseProviderError):
+            self.provider().narrow(spec)
+
+        self.assertEqual(self.networks, ["0.0.0.0/0"])
+
+    def test_a_change_that_fails_once_accepted_is_an_error(self):
+        spec = self.narrowed()
+        self.sql.operation = {"error": {"errors": [{"message": "not applied"}]}}
+
+        with self.assertRaisesRegex(DatabaseProviderError, "not applied"):
+            self.provider().narrow(spec)
+
+    def test_a_change_still_running_is_not_a_success(self):
+        spec = self.narrowed()
+        self.sql.operation = {"status": "RUNNING"}
+
+        with self.assertRaisesRegex(DatabaseProviderError, "not confirmed"):
+            self.provider().narrow(spec)
+
+    def test_a_change_whose_operation_cannot_be_read_is_not_a_success(self):
+        spec = self.narrowed()
+        self.sql.unread = True
+
+        with self.assertRaisesRegex(DatabaseProviderError, "not confirmed"):
+            self.provider().narrow(spec)
+
+    def test_a_network_added_while_narrowing_stays(self):
+        spec = self.narrowed()
+        self.sql.edits = ["192.0.2.0/24"]
+
+        self.provider().narrow(spec)
+
+        self.assertEqual(self.networks, ["192.0.2.0/24", "198.51.100.1/32"])
+        self.assertEqual(self.sql.patches, 2)
+
+    def test_one_that_keeps_changing_is_left_for_later(self):
+        spec = self.narrowed()
+        self.sql.edits = ["192.0.2.1/32", "192.0.2.2/32", "192.0.2.3/32"]
+
+        with self.assertRaisesRegex(DatabaseProviderError, "Condition does not match"):
+            self.provider().narrow(spec)
+
+        self.assertIn("0.0.0.0/0", self.networks)
+        self.assertEqual(self.sql.patches, 3)
+
+    def test_what_is_not_the_platforms_or_cannot_be_taken_is_refused(self):
+        spec = self.narrowed()
+
+        with self.assertRaisesRegex(DatabaseProviderError, "IPv4"):
+            self.provider().narrow(replace(spec, sources=("2001:db8::/32",)))
+
+        self.only["settings"]["userLabels"] = {}
+
+        with self.assertRaisesRegex(DatabaseProviderError, "not created by"):
+            self.provider().narrow(spec)
+
+    def test_one_that_is_gone_is_an_error_and_not_created(self):
+        spec = self.narrowed()
+        self.sql.instances.clear()
+
+        self.assertEqual(self.provider().narrow(spec).state, "error")
+        self.assertEqual(self.sql.instances, {})
+
+    def test_a_private_one_or_no_address_closes_nothing(self):
+        for spec in (replace(SPEC, access="private", sources=("192.0.2.1",)), SPEC):
+            self.assertIsNone(self.provider().narrow(spec))
+
+
 class StatusTest(Case):
     def test_every_state_reads_as_one_of_the_platforms(self):
         spec = self.made()

@@ -89,6 +89,8 @@ Each database is one Cloud SQL for PostgreSQL instance of the Enterprise edition
 | `tier` | `db-f1-micro` | `db-f1-micro`, `db-g1-small` or `db-custom-<vCPUs>-<memory in MB>` |
 | `network` | `default` | private only: a network whose private services access is already set up; the platform does not set it up |
 
+A public database opened to any source before its app had a fixed address is closed to the app's addresses after the next deploy that ships every target of the scope. Networks added by hand in Google Cloud stay. A later change of fixed addresses does not change it.
+
 Both kinds refuse a connection without TLS. A public one is guarded by TLS and its 40-character password alone, and a private one is reached only by what runs in the network, which a `gcp/cloud-run` service does not.
 
 `DATABASE_URL` names the user and the database `postgres`, which every instance is born with. Making others takes permissions Google cannot limit to the organization's instances.

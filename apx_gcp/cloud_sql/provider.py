@@ -19,12 +19,19 @@ from action_platform.database_provider import (
     Step,
 )
 
-from apx_gcp.cloud_sql.instances import BACKUP_DAYS, Instances, protected
+from apx_gcp.cloud_sql.instances import (
+    BACKUP_DAYS,
+    Instances,
+    StaleSettings,
+    protected,
+)
 from apx_gcp.cloud_sql.naming import instance_of, labels_of
 from apx_gcp.cloud_sql.settings import (
+    ANYWHERE,
     DATABASE_OPTIONS,
     PRIVATE_OPTIONS,
     DatabaseSettings,
+    blocks_of,
 )
 from apx_gcp.cloud_sql.state import CREATING, DELETING, FAILED, info_of
 from apx_gcp.shared.account.api import GoogleError, Record, Request, request
@@ -38,6 +45,7 @@ SERVICE = "sql"
 BUILT_IN = "postgres"
 VERSION = re.compile(r"\d{2}")
 DISK_GB = "10"
+READS = 3
 log = logging.getLogger(__name__)
 
 
@@ -142,9 +150,49 @@ class CloudSqlProvider(DatabaseProvider):
         found = self.instances.find(name)
 
         if found is None:
-            return DatabaseInfo(
-                name, "error", tls=True, detail=f"Cloud SQL has no instance {name}"
-            )
+            return missing(name)
+
+        return info_of(found, spec.access)
+
+    def narrow(self, spec: DatabaseSpec) -> DatabaseInfo | None:
+        """Take only the networks of `spec` and the ones added by hand, no longer any address; None when there is nothing to close."""
+        if spec.access != "public" or not spec.sources:
+            return None
+
+        blocks = blocks_of(spec.sources)
+        name = self.name_of(spec)
+
+        for _ in range(READS - 1):
+            try:
+                return self._narrowed(spec, name, blocks)
+            except StaleSettings as e:
+                log.info("%s changed while being narrowed, read again: %s", name, e)
+
+        return self._narrowed(spec, name, blocks)
+
+    def _narrowed(
+        self, spec: DatabaseSpec, name: str, blocks: tuple[str, ...]
+    ) -> DatabaseInfo:
+        found = self.instances.find(name)
+
+        if found is None:
+            return missing(name)
+
+        managed(found)
+        addresses = addresses_in(found)
+        held = addresses.get("authorizedNetworks") or []
+        kept = [n for n in held if n.get("value") != ANYWHERE or ANYWHERE in blocks]
+
+        if len(kept) == len(held):
+            return info_of(found, spec.access)
+
+        known = {network.get("value") for network in kept}
+        added = [{"value": block} for block in blocks if block not in known]
+        self.instances.readdress(
+            name,
+            {**addresses, "authorizedNetworks": [*kept, *added]},
+            str(found["settings"]["settingsVersion"]),
+        )
 
         return info_of(found, spec.access)
 
@@ -230,10 +278,18 @@ def labels_in(found: Record) -> dict[str, str]:
     return dict((found.get("settings") or {}).get("userLabels") or {})
 
 
-def is_public(found: Record) -> bool:
-    addresses = (found.get("settings") or {}).get("ipConfiguration") or {}
+def missing(name: str) -> DatabaseInfo:
+    return DatabaseInfo(
+        name, "error", tls=True, detail=f"Cloud SQL has no instance {name}"
+    )
 
-    return bool(addresses.get("ipv4Enabled"))
+
+def addresses_in(found: Record) -> Record:
+    return dict((found.get("settings") or {}).get("ipConfiguration") or {})
+
+
+def is_public(found: Record) -> bool:
+    return bool(addresses_in(found).get("ipv4Enabled"))
 
 
 def managed(found: Record) -> None:
