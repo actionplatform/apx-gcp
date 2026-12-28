@@ -52,6 +52,20 @@ class Instances:
 
         return True
 
+    def readdress(self, name: str, addresses: Record) -> None:
+        """Replace the instance's `ipConfiguration`, which Cloud SQL applies without a restart."""
+        body = {"settings": {"ipConfiguration": addresses}}
+
+        try:
+            started = self._patiently("PATCH", name, body)
+        except GoogleError as e:
+            raise DatabaseProviderError(str(e)) from e
+
+        problem = self._problem_of(str(started.get("name") or ""))
+
+        if problem:
+            raise DatabaseProviderError(f"{name} kept its addresses: {problem}")
+
     def delete(self, name: str, protected: bool) -> None:
         """Delete the instance after a final backup; one Google keeps is protected again."""
         try:
