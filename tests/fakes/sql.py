@@ -22,10 +22,16 @@ class FakeSql:
         self.deleted: list[dict[str, Any]] = []
         self.refused: dict[str, int] = {}
         self.busy = 0
+        self.edits: list[str] = []
+        self.patches = 0
+        self.unread = False
         self.operation: dict[str, Any] = {"status": "DONE"}
 
     def __call__(self, method, path, body, query) -> dict[str, Any]:
         if "/operations/" in path:
+            if self.unread:
+                raise error(503, "The operation cannot be read.")
+
             return self.operation
 
         name = path.removeprefix(ROOT).strip("/") or body["name"]
@@ -51,11 +57,31 @@ class FakeSql:
 
                 raise error(409, "Another operation is in progress.")
 
-            self.instances[name]["settings"].update(body["settings"])
+            self._patch(name, copy.deepcopy(body["settings"]))
 
             return {"name": "operation"}
 
         return self._delete(name, query)
+
+    def _patch(self, name: str, wanted: dict) -> None:
+        settings = self.instances[name]["settings"]
+        self.patches += 1
+
+        if self.edits:
+            networks = settings["ipConfiguration"]["authorizedNetworks"]
+            networks.append({"value": self.edits.pop(0)})
+            self._bump(settings)
+
+        version = wanted.pop("settingsVersion", None)
+
+        if version is not None and version != settings["settingsVersion"]:
+            raise error(412, "Condition does not match.")
+
+        settings.update(wanted)
+        self._bump(settings)
+
+    def _bump(self, settings: dict) -> None:
+        settings["settingsVersion"] = str(int(settings["settingsVersion"]) + 1)
 
     def finish(self, state: str = "RUNNABLE") -> None:
         for found in self.instances.values():
@@ -69,6 +95,7 @@ class FakeSql:
             raise error(409, "The Cloud SQL instance already exists.")
 
         self.passwords.append(body.pop("rootPassword"))
+        body["settings"]["settingsVersion"] = "1"
         self.instances[name] = {**body, "state": "PENDING_CREATE"}
 
         return {"name": "operation"}

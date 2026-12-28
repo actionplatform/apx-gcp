@@ -220,6 +220,39 @@ class NarrowTest(Case):
         with self.assertRaisesRegex(DatabaseProviderError, "not applied"):
             self.provider().narrow(spec)
 
+    def test_a_change_still_running_is_not_a_success(self):
+        spec = self.narrowed()
+        self.sql.operation = {"status": "RUNNING"}
+
+        with self.assertRaisesRegex(DatabaseProviderError, "not confirmed"):
+            self.provider().narrow(spec)
+
+    def test_a_change_whose_operation_cannot_be_read_is_not_a_success(self):
+        spec = self.narrowed()
+        self.sql.unread = True
+
+        with self.assertRaisesRegex(DatabaseProviderError, "not confirmed"):
+            self.provider().narrow(spec)
+
+    def test_a_network_added_while_narrowing_stays(self):
+        spec = self.narrowed()
+        self.sql.edits = ["192.0.2.0/24"]
+
+        self.provider().narrow(spec)
+
+        self.assertEqual(self.networks, ["192.0.2.0/24", "198.51.100.1/32"])
+        self.assertEqual(self.sql.patches, 2)
+
+    def test_one_that_keeps_changing_is_left_for_later(self):
+        spec = self.narrowed()
+        self.sql.edits = ["192.0.2.1/32", "192.0.2.2/32", "192.0.2.3/32"]
+
+        with self.assertRaisesRegex(DatabaseProviderError, "Condition does not match"):
+            self.provider().narrow(spec)
+
+        self.assertIn("0.0.0.0/0", self.networks)
+        self.assertEqual(self.sql.patches, 3)
+
     def test_what_is_not_the_platforms_or_cannot_be_taken_is_refused(self):
         spec = self.narrowed()
 
